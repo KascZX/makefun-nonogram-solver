@@ -20,12 +20,12 @@ On the kit's practice set:
 - This entry: **600,000 / 1,000,000**, strictly higher.
 - `answered=10`, `passed=1`; it solves 6 of the 10 instances exactly.
 - Two runs on Node 22.23.4 produced byte-identical output.
-- The whole set took about **20 seconds** across two Node 22.23.4 runs (19.5 s and 20.1 s); the four 60–70 side puzzles alone took about **20 seconds** and dominate the run. Both are inside the 40-second test target and well inside the 60-second wall.
+- The whole set took about **10–11 seconds** across two Node 22.23.4 runs (10.2 s and 10.9 s); the four 60–70 side puzzles alone took about **10 seconds** and dominate the run. Both are inside the 40-second test target and well inside the 60-second wall.
 
 ## Algorithm
 
 1. Read each row and column clue.
 2. Run exact line propagation from both directions until no cell changes; this is the same consistency rule the kit's line solver uses.
-3. On every puzzle, run a full probe pass: for each unknown cell, try filled and empty, propagate both, and settle the cell when one side contradicts or both sides agree on a value.
-4. For the remaining cells, use depth-first search with a deterministic work budget. Large puzzles branch on the cell in the row or column with the fewest unknown cells; smaller puzzles can also branch on a short list of complete line patterns. Every branch is propagated, and a contradiction backtracks.
+3. On small and medium puzzles, run a full probe pass: for each unknown cell, try filled and empty, propagate both, and settle the cell when one side contradicts or both sides agree on a value.
+4. For the remaining cells, use depth-first search with a deterministic work budget: branch on constrained cells or on a short list of complete line patterns, and propagate after every assignment. A contradiction backtracks.
 5. If the budget ends before a puzzle is solved, write a valid partial grid (unknown cells as empty), so every instance is still answered in the required format.
