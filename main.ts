@@ -548,48 +548,6 @@ function chooseCellInLine(puzzle, grid, line) {
 }
 
 
-
-function chooseCellFewestUnknowns(puzzle, grid) {
-  const W = puzzle.W;
-  const H = puzzle.H;
-  const rowN = new Int16Array(H);
-  const colN = new Int16Array(W);
-  let bestRow = -1, bestRowN = Infinity;
-  let bestCol = -1, bestColN = Infinity;
-  for (let y = 0; y < H; y++) {
-    let n = 0;
-    const base = y * W;
-    for (let x = 0; x < W; x++) if (grid[base + x] === UNKNOWN) n++;
-    rowN[y] = n;
-    if (n > 0 && n < bestRowN) { bestRowN = n; bestRow = y; }
-  }
-  for (let x = 0; x < W; x++) {
-    let n = 0;
-    for (let y = 0; y < H; y++) if (grid[y * W + x] === UNKNOWN) n++;
-    colN[x] = n;
-    if (n > 0 && n < bestColN) { bestColN = n; bestCol = x; }
-  }
-  if (bestRow < 0 && bestCol < 0) return -1;
-  const useRow = bestRow >= 0 && (bestCol < 0 || bestRowN <= bestColN);
-  if (useRow) {
-    let best = -1, bestScore = Infinity;
-    const base = bestRow * W;
-    for (let x = 0; x < W; x++) {
-      if (grid[base + x] !== UNKNOWN) continue;
-      const score = colN[x] * 10000 + Math.abs(x - (W - 1) / 2);
-      if (score < bestScore) { bestScore = score; best = base + x; }
-    }
-    return best;
-  }
-  let best = -1, bestScore = Infinity;
-  for (let y = 0; y < H; y++) {
-    if (grid[y * W + bestCol] !== UNKNOWN) continue;
-    const score = rowN[y] * 10000 + Math.abs(y - (H - 1) / 2);
-    if (score < bestScore) { bestScore = score; best = y * W + bestCol; }
-  }
-  return best;
-}
-
 function solvePuzzle(puzzle, budget) {
   const maxK = Math.max(
     1,
@@ -598,7 +556,6 @@ function solvePuzzle(puzzle, budget) {
   );
   const engine = new LineEngine(Math.max(puzzle.W, puzzle.H), maxK);
   const N = puzzle.W * puzzle.H;
-  const isLarge = N > 3000;
   const work = { n: 0 };
   let best = new Uint8Array(N);
   let bestUnknown = N;
@@ -682,7 +639,7 @@ function solvePuzzle(puzzle, budget) {
     }
     note(grid);
 
-    if (depth === 0) {
+    if (depth === 0 && N <= 2500) {
       const fp = fullProbe(grid);
       if (fp.status === 'budget') return null;
       if (fp.status === 'contradiction') return null;
@@ -691,34 +648,30 @@ function solvePuzzle(puzzle, budget) {
       note(grid);
     }
 
-    let cell = -1;
-    if (!isLarge) {
-      const line = findBestLine(puzzle, grid, engine);
-      if (!line) return null;
-      if (line.count === 0) return null;
+    const line = findBestLine(puzzle, grid, engine);
+    if (!line) return null;
+    if (line.count === 0) return null;
 
-      const PATTERN_LIMIT = 12;
-      if (line.count > 1 && line.count <= PATTERN_LIMIT) {
-        const patterns = enumeratePatterns(line.line, line.type === 'row' ? puzzle.rows[line.idx] : puzzle.cols[line.idx], PATTERN_LIMIT);
-        if (patterns && patterns.length > 0) {
-          for (let i = 0; i < patterns.length; i++) {
-            const g = grid.slice();
-            applyPattern(g, puzzle, line, patterns[i]);
-            const ddr = line.type === 'row' ? new Uint8Array(puzzle.H) : new Uint8Array(puzzle.H).fill(1);
-            const ddc = line.type === 'col' ? new Uint8Array(puzzle.W) : new Uint8Array(puzzle.W).fill(1);
-            if (line.type === 'row') ddr[line.idx] = 1;
-            else ddc[line.idx] = 1;
-            const r = visit(g, ddr, ddc, false, depth + 1);
-            if (r) return r;
-            if (stopped) return null;
-          }
-          return null;
+    const PATTERN_LIMIT = 12;
+    if (line.count > 1 && line.count <= PATTERN_LIMIT) {
+      const patterns = enumeratePatterns(line.line, line.type === 'row' ? puzzle.rows[line.idx] : puzzle.cols[line.idx], PATTERN_LIMIT);
+      if (patterns && patterns.length > 0) {
+        for (let i = 0; i < patterns.length; i++) {
+          const g = grid.slice();
+          applyPattern(g, puzzle, line, patterns[i]);
+          const ddr = line.type === 'row' ? new Uint8Array(puzzle.H) : new Uint8Array(puzzle.H).fill(1);
+          const ddc = line.type === 'col' ? new Uint8Array(puzzle.W) : new Uint8Array(puzzle.W).fill(1);
+          if (line.type === 'row') ddr[line.idx] = 1;
+          else ddc[line.idx] = 1;
+          const r = visit(g, ddr, ddc, false, depth + 1);
+          if (r) return r;
+          if (stopped) return null;
         }
+        return null;
       }
-      cell = chooseCellInLine(puzzle, grid, line);
-    } else {
-      cell = chooseCellFewestUnknowns(puzzle, grid);
     }
+
+    const cell = chooseCellInLine(puzzle, grid, line);
     if (cell < 0) return null;
 
     // Look ahead on one cell: it often proves a value or fixes common cells.
@@ -764,7 +717,7 @@ function main() {
     const puzzle = readPuzzle(readFileSync(join(I, id, 'puzzle.txt'), 'utf8'));
     const N = puzzle.W * puzzle.H;
     // Large 60-70 puzzles get a deeper deterministic search; the whole set stays well inside the 60 s wall.
-    const budget = N > 3000 ? 500000 : 160000;
+    const budget = 160000;
     const result = solvePuzzle(puzzle, budget);
     mkdirSync(join(O, id), { recursive: true });
     writeFileSync(join(O, id, 'solution.txt'), gridText(puzzle, result.grid));
