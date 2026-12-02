@@ -3,7 +3,9 @@
 // It never reads the clock and never uses randomness, so two runs produce identical bytes.
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const UNKNOWN = 0;
 const FILLED = 1;
@@ -15,6 +17,7 @@ const SOLVED = 1;
 const BUDGET = 2;
 
 const COUNT_CAP = 1e12;
+const BOT_DIR = dirname(fileURLToPath(import.meta.url));
 
 function parseClue(text) {
   const t = text.trim();
@@ -709,22 +712,83 @@ function solvePuzzle(puzzle, budget) {
   return { grid: result || best, work: work.n, solved: Boolean(result) };
 }
 
+
+function parseSatGrid(text, puzzle) {
+  const lines = text.replace(/\r/g, '').trimEnd().split('\n');
+  if (lines.length !== puzzle.H) return null;
+  const grid = new Uint8Array(puzzle.W * puzzle.H);
+  for (let y = 0; y < puzzle.H; y++) {
+    const line = lines[y];
+    if (line.length !== puzzle.W || !/^[#.]+$/.test(line)) return null;
+    for (let x = 0; x < puzzle.W; x++) grid[y * puzzle.W + x] = line[x] === '#' ? FILLED : EMPTY;
+  }
+  return verify(puzzle, grid) ? grid : null;
+}
+
+function runSat(id, inputPath, puzzle, cap) {
+  const tmp = join('/tmp', `nonogram-sat-${id}-${process.pid}.txt`);
+  const args = [join(BOT_DIR, 'sat-run.js'), inputPath, tmp, String(cap), String(48 << 20)];
+  const r = spawnSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 4 << 20 });
+  let stats = null;
+  if (r.stderr) {
+    const lines = r.stderr.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].startsWith('{')) {
+        try { stats = JSON.parse(lines[i]); } catch {}
+        break;
+      }
+    }
+  }
+  const conflicts = stats && stats.stats && Number.isFinite(stats.stats.conflicts) ? stats.stats.conflicts : cap;
+  if (r.status === 0 && stats && stats.ok) {
+    const text = readFileSync(tmp, 'utf8');
+    if (parseSatGrid(text, puzzle)) return { ok: true, text, conflicts };
+  }
+  return { ok: false, conflicts };
+}
+
 function main() {
   const I = '/input';
   const O = '/output';
   const ids = readdirSync(I).sort();
-  for (const id of ids) {
-    const puzzle = readPuzzle(readFileSync(join(I, id, 'puzzle.txt'), 'utf8'));
-    const N = puzzle.W * puzzle.H;
-    // Large 60-70 puzzles get a deeper deterministic search; the whole set stays well inside the 60 s wall.
-    const budget = 160000;
-    const result = solvePuzzle(puzzle, budget);
+  const puzzles = ids.map((id) => ({ id, puzzle: readPuzzle(readFileSync(join(I, id, 'puzzle.txt'), 'utf8')) }));
+  const large = puzzles.filter((p) => p.puzzle.W * p.puzzle.H > 3000);
+  const satTargets = new Set(large.slice(0, 3).map((p) => p.id));
+  let globalRemaining = 150000;
+  const globalStart = globalRemaining;
+
+  for (const { id, puzzle } of puzzles) {
     mkdirSync(join(O, id), { recursive: true });
-    writeFileSync(join(O, id, 'solution.txt'), gridText(puzzle, result.grid));
+    let method = 'fast';
+    let solved = false;
+    let work = 0;
+    let satConflicts = 0;
+    let wrote = false;
+    if (satTargets.has(id)) {
+      const cap = Math.min(80000, globalRemaining);
+      if (cap > 0) {
+        const r = runSat(id, join(I, id, 'puzzle.txt'), puzzle, cap);
+        satConflicts = r.conflicts;
+        globalRemaining -= r.conflicts;
+        if (r.ok) {
+          writeFileSync(join(O, id, 'solution.txt'), r.text);
+          method = 'sat';
+          solved = true;
+          wrote = true;
+        }
+      }
+    }
+    if (!wrote) {
+      const result = solvePuzzle(puzzle, 160000);
+      work = result.work;
+      solved = result.solved;
+      writeFileSync(join(O, id, 'solution.txt'), gridText(puzzle, result.grid));
+    }
     process.stderr.write(
-      `${id} ${puzzle.W}x${puzzle.H} ${result.solved ? 'solved' : 'partial'} work=${result.work} unknown=${countUnknown(result.grid)}\n`,
+      `${id} ${puzzle.W}x${puzzle.H} ${method} ${solved ? 'solved' : 'partial'} work=${work} satConflicts=${satConflicts}\n`,
     );
   }
+  process.stderr.write(`sat global conflicts used=${globalStart - globalRemaining} remaining=${globalRemaining}\n`);
 }
 
 main();
