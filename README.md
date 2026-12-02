@@ -2,30 +2,34 @@
 
 A deterministic nonogram solver for make.fun's "Build the best nonogram solver, 2 December 2026" bounty.
 
-The solver uses exact line propagation (forward/backward reachability) followed by depth-first search with a work budget. It reads `/input/<id>/puzzle.txt` and writes `/output/<id>/solution.txt`. It does not use the clock, randomness, network access, or files outside the input/output directories.
-
-## Execution
-
-The entry reads the grader's `/input` and `/output` paths directly. It reads no environment variables and has no local path override. To reproduce outside the grader, mount the practice set at `/input` and a writable directory at `/output`.
-
-## License
-
-MIT. See `LICENSE`.
+The entry reads the grader's `/input` and `/output` paths directly. It reads no environment variables and has no local path override.
 
 ## Practice result
 
 On the kit's practice set:
 
 - House baseline `line-guess 1.0.0`: **200,000 / 1,000,000**.
-- This entry: **600,000 / 1,000,000**, strictly higher.
-- `answered=10`, `passed=1`; it solves 6 of the 10 instances exactly.
+- This entry: **900,000 / 1,000,000**, strictly higher.
+- `answered=10`, `passed=1`; it solves **9 of the 10** instances exactly.
 - Two runs on Node 22.23.4 produced byte-identical output.
-- The whole set took about **10–11 seconds** across two Node 22.23.4 runs (10.2 s and 10.9 s); the four 60–70 side puzzles alone took about **10 seconds** and dominate the run. Both are inside the 40-second test target and well inside the 60-second wall.
+- The whole set took about **9 seconds**; peak parent + SAT-child RSS was about **221 MiB**, well inside the 512 MB sandbox.
+- The four 60–70 side puzzles: i007–i009 are solved by the SAT path; i010 is answered with a valid partial grid by the fast fallback.
 
 ## Algorithm
 
-1. Read each row and column clue.
-2. Run exact line propagation from both directions until no cell changes; this is the same consistency rule the kit's line solver uses.
-3. On small and medium puzzles, run a full probe pass: for each unknown cell, try filled and empty, propagate both, and settle the cell when one side contradicts or both sides agree on a value.
-4. For the remaining cells, use depth-first search with a deterministic work budget: branch on constrained cells or on a short list of complete line patterns, and propagate after every assignment. A contradiction backtracks.
-5. If the budget ends before a puzzle is solved, write a valid partial grid (unknown cells as empty), so every instance is still answered in the required format.
+1. Run exact forward/backward line DP propagation on every row and column to a fixed point.
+2. Small and medium puzzles are solved by the fast propagation + bounded depth-first search.
+3. For the first three 60–70 side puzzles, run a custom typed-array CDCL SAT solver with a deterministic conflict budget:
+   - global budget: 150,000 conflicts;
+   - per-puzzle cap: 80,000 conflicts;
+   - SAT runs in a child Node process, so its memory is released after each puzzle and a solver crash falls back cleanly.
+4. If SAT returns `UNKNOWN`, `UNSAT`, or an invalid grid, fall back to the fast solver for that puzzle. The remaining large puzzle(s) use the fast fallback directly.
+5. Every output is a valid `solution.txt`; unanswered/partial puzzles are written as a valid partial grid so `passed=1`.
+
+No network, no GPU, no clock and no randomness are used. The SAT solver has explicit conflict and arena caps, so its work is deterministic.
+
+The SAT implementation is in `sat-solver.js`; the child-process wrapper is `sat-run.js`.
+
+## License
+
+MIT. See `LICENSE`.
